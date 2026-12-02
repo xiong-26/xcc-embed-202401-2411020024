@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1520">
+<title>ENV / STATION · STM32 环境监测</title>
+<style>
+  :root{
+    --bg:#0a1520; --bg2:#0e1b29; --panel:#101f2e; --line:#1e3447;
+    --text:#eef5fb; --muted:#8098ab; --dim:#58738a;
+    --mint:#5ee7c8; --blue:#74b6f7; --danger:#ff8a7a; --warn:#ffcf70;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+  body{min-height:100vh;background:
+    radial-gradient(900px 500px at 85% -10%,rgba(94,231,200,.09),transparent 60%),
+    radial-gradient(700px 500px at -10% 15%,rgba(116,182,247,.07),transparent 60%),
+    linear-gradient(180deg,#0c1926 0%,#0a1520 60%);}
+  .wrap{max-width:820px;margin:0 auto;padding:22px 20px 40px}
+
+  header{display:flex;justify-content:space-between;align-items:center;
+    padding:4px 0 14px;border-bottom:1px solid var(--line)}
+  .brand{font-weight:800;letter-spacing:.22em;font-size:15px;color:var(--text)}
+  .brand span{color:var(--mint)}
+  .tag{color:var(--dim);letter-spacing:.16em;font-size:11px}
+
+  .hero{padding:34px 0 26px}
+  .kicker{color:var(--mint);letter-spacing:.28em;font-size:11px;font-weight:700;margin-bottom:14px}
+  h1{font-size:34px;line-height:1.2;margin:0 0 12px;letter-spacing:.02em}
+  .sub{color:var(--muted);font-size:14px;margin:0 0 18px}
+  .live{display:inline-flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--dim);box-shadow:0 0 0 4px rgba(88,115,138,.12)}
+  .dot.on{background:var(--mint);box-shadow:0 0 0 4px rgba(94,231,200,.12),0 0 14px var(--mint)}
+  .dot.off{background:var(--danger);box-shadow:0 0 0 4px rgba(255,138,122,.12)}
+  .dot.stale{background:var(--warn);box-shadow:0 0 0 4px rgba(255,207,112,.12)}
+
+  .card{padding:24px 0;border-top:1px solid var(--line)}
+  .card-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
+  .label{font-size:14px;color:var(--muted)}
+  .en{font-size:11px;letter-spacing:.24em;color:var(--dim)}
+  .value{display:flex;align-items:baseline;gap:10px;margin:8px 0 4px}
+  .num{font-size:76px;font-weight:300;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
+  .unit{font-size:20px;color:var(--muted)}
+  .temp{color:var(--mint)} .humi{color:var(--blue)}
+  .minirow{display:flex;justify-content:space-between;align-items:center;gap:16px}
+  .range{font-size:12px;color:var(--dim);letter-spacing:.08em}
+  canvas{display:block;max-width:100%}
+  /* 必须锁死 CSS 尺寸：fitCanvas() 只改 width/height 属性，
+     高 DPR 手机上若不锁 CSS 尺寸，画布会按 DPR 倍数逐帧放大，
+     把卡片撑成一片空白。 */
+  #sparkT,#sparkH{width:132px;height:40px}
+  .chartbox canvas{width:100%;height:100%}
+
+  .trend{margin-top:6px}
+  .legend{display:flex;gap:22px;margin:16px 0 8px;font-size:13px;color:var(--muted)}
+  .legend i{display:inline-block;width:18px;height:3px;border-radius:2px;margin-right:7px;vertical-align:middle}
+  .chartbox{position:relative;height:220px}
+  .axis{display:flex;justify-content:space-between;font-size:11px;color:var(--dim);margin-top:6px}
+  .axis span:nth-child(2){color:var(--dim)}
+
+  .meta{display:grid;grid-template-columns:1fr 1fr;gap:20px 14px;padding:22px 0;border-top:1px solid var(--line)}
+  .meta dt{font-size:12px;color:var(--muted);margin-bottom:6px}
+  .meta dd{margin:0;font-size:19px;font-variant-numeric:tabular-nums}
+  .bad-ok{color:var(--mint)} .bad-err{color:var(--danger)} .bad-warn{color:var(--warn)}
+
+  button{width:100%;padding:18px;border-radius:14px;border:1px solid rgba(94,231,200,.35);
+    background:rgba(94,231,200,.08);color:var(--mint);font-size:16px;font-weight:700;
+    letter-spacing:.04em;cursor:pointer;transition:.15s}
+  button:hover{background:rgba(94,231,200,.16)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .sync-note{text-align:center;font-size:13px;color:var(--muted);margin:12px 0 0;min-height:20px}
+  .sync-note.ok{color:var(--mint)} .sync-note.err{color:var(--danger)} .sync-note.wait{color:var(--warn)}
+
+  .banner{display:none;padding:14px 16px;border-radius:12px;margin-bottom:18px;
+    background:rgba(255,138,122,.1);border:1px solid rgba(255,138,122,.3);color:var(--danger);font-size:13px}
+  .banner.show{display:block}
+  footer{text-align:center;color:var(--dim);font-size:10px;letter-spacing:.22em;margin-top:34px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">ENV <span>/</span> STATION</div>
+    <div class="tag">STM32 · DHT11</div>
+  </header>
+
+  <div id="banner" class="banner"></div>
+
+  <section class="hero">
+    <div class="kicker">LOCAL ENVIRONMENT TELEMETRY</div>
+    <h1>感知此刻的环境</h1>
+    <p class="sub">温度与湿度，来自开发板的实时测量。</p>
+    <div class="live"><span id="dot" class="dot"></span><span id="liveText">正在检查连接…</span></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><span class="label">环境温度</span><span class="en">TEMPERATURE</span></div>
+    <div class="value"><span id="temp" class="num temp">--.-</span><span class="unit">°C</span></div>
+    <div class="minirow">
+      <span id="tempRange" class="range">MIN -- / MAX --</span>
+      <canvas id="sparkT" width="200" height="60"></canvas>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><span class="label">相对湿度</span><span class="en">HUMIDITY</span></div>
+    <div class="value"><span id="humi" class="num humi">--.-</span><span class="unit">%RH</span></div>
+    <div class="minirow">
+      <span id="humiRange" class="range">MIN -- / MAX --</span>
+      <canvas id="sparkH" width="200" height="60"></canvas>
+    </div>
+  </section>
+
+  <section class="card trend">
+    <div class="card-head"><span class="label" style="font-size:17px;color:var(--text);font-weight:700">环境趋势</span>
+      <span id="sampleCount" class="en">0 SAMPLES</span></div>
+    <div class="legend">
+      <span><i style="background:var(--mint)"></i>温度 °C</span>
+      <span><i style="background:var(--blue)"></i>湿度 %RH</span>
+    </div>
+    <div class="chartbox"><canvas id="chart" width="720" height="440"></canvas></div>
+    <div class="axis"><span id="axisStart">--:--:--</span><span>各曲线独立量程</span><span id="axisEnd">--:--:--</span></div>
+  </section>
+
+  <dl class="meta">
+    <div><dt>电脑收到数据的时间</dt><dd id="recvTime">--:--:--</dd></div>
+    <div><dt>采集序号</dt><dd id="seq">--</dd></div>
+    <div><dt>传感器状态</dt><dd id="sensor">等待数据</dd></div>
+    <div><dt>数据时效</dt><dd id="age">--</dd></div>
+  </dl>
+
+  <button id="syncBtn">使用上位机时间校准开发板</button>
+  <p id="syncNote" class="sync-note"></p>
+
+  <footer>SERIAL TO WEB · LOCAL NETWORK · 115200 BPS</footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const $ = id => document.getElementById(id);
+
+  function fitCanvas(c){
+    const r = c.getBoundingClientRect();
+    if(r.width<=0 || r.height<=0) return null;
+    const dpr = window.devicePixelRatio||1;
+    const w = Math.round(r.width*dpr), h = Math.round(r.height*dpr);
+    if(c.width!==w || c.height!==h){ c.width=w; c.height=h; }
+    const x = c.getContext('2d'); x.setTransform(dpr,0,0,dpr,0,0);
+    return {x, w:r.width, h:r.height};
+  }
+
+  function drawSpark(c, data, color){
+    const c2 = fitCanvas(c); if(!c2) return;
+    const {x,w,h}=c2; x.clearRect(0,0,w,h);
+    if(data.length<2) return;
+    let lo=Math.min(...data), hi=Math.max(...data);
+    if(hi-lo<0.5){lo-=0.5;hi+=0.5;}
+    const pts=data.map((v,i)=>[4+i*(w-8)/(data.length-1), h-6-(v-lo)/(hi-lo)*(h-12)]);
+    x.beginPath(); x.moveTo(pts[0][0],pts[0][1]);
+    pts.slice(1).forEach(p=>x.lineTo(p[0],p[1]));
+    x.strokeStyle=color; x.lineWidth=2; x.lineJoin='round'; x.stroke();
+  }
+
+  function drawChart(hist){
+    const c2 = fitCanvas($('chart')); if(!c2) return;
+    const {x,w,h}=c2; x.clearRect(0,0,w,h);
+    // 横向参考线
+    x.strokeStyle='rgba(120,150,175,.13)'; x.lineWidth=1; x.setLineDash([4,6]);
+    for(let i=1;i<=3;i++){ const y=h*i/4; x.beginPath(); x.moveTo(0,y); x.lineTo(w,y); x.stroke(); }
+    x.setLineDash([]);
+    if(hist.length<2) return;
+    const series=[['temp','rgba(94,231,200,.95)'],['humi','rgba(116,182,247,.95)']];
+    series.forEach(([key,color])=>{
+      const vals=hist.map(p=>p[key]);
+      let lo=Math.min(...vals), hi=Math.max(...vals);
+      const pad=(hi-lo)*0.12||1; lo-=pad; hi+=pad;
+      x.beginPath();
+      hist.forEach((p,i)=>{
+        const px=i*(w/(hist.length-1));
+        const py=h-8-(p[key]-lo)/(hi-lo)*(h-16);
+        i?x.lineTo(px,py):x.moveTo(px,py);
+      });
+      x.strokeStyle=color; x.lineWidth=2.4; x.lineJoin='round'; x.stroke();
+    });
+  }
+
+  let lastSyncState='', lastSyncNote='';
+  function setSyncNote(text, cls){
+    const el=$('syncNote');
+    if(text!==lastSyncNote || cls!==lastSyncNoteCls){ el.textContent=text; el.className='sync-note '+(cls||''); lastSyncNote=text; lastSyncNoteCls=cls; }
+  }
+  let lastSyncNoteCls='';
+
+  function render(d){
+    const tempOK = typeof d.temp==='number' && isFinite(d.temp);
+    const humiOK = typeof d.humi==='number' && isFinite(d.humi);
+    $('temp').textContent = tempOK ? d.temp.toFixed(1) : '--.-';
+    $('humi').textContent = humiOK ? d.humi.toFixed(1) : '--.-';
+    $('recvTime').textContent = d.recv_time || '--:--:--';
+    $('seq').textContent = d.seq==null?'--':d.seq;
+
+    const h=d.history||[];
+    $('sampleCount').textContent=(d.history_count||h.length)+' SAMPLES';
+    if(h.length){
+      $('axisStart').textContent=h[0].t; $('axisEnd').textContent=h[h.length-1].t;
+      const ts=h.map(p=>p.temp), hs=h.map(p=>p.humi);
+      $('tempRange').textContent='MIN '+Math.min(...ts).toFixed(1)+' / MAX '+Math.max(...ts).toFixed(1);
+      $('humiRange').textContent='MIN '+Math.min(...hs).toFixed(1)+' / MAX '+Math.max(...hs).toFixed(1);
+      drawSpark($('sparkT'),ts,'rgba(94,231,200,.85)');
+      drawSpark($('sparkH'),hs,'rgba(116,182,247,.85)');
+    } else {
+      $('tempRange').textContent='MIN -- / MAX --'; $('humiRange').textContent='MIN -- / MAX --';
+    }
+    drawChart(h);
+
+    // 状态三要素：连接、采集状态、数据时效分别显示
+    const dot=$('dot');
+    if(!d.connected){ dot.className='dot off'; $('liveText').textContent='串口已断开 · 等待重连'; }
+    else if(d.stale){ dot.className='dot stale'; $('liveText').textContent='数据已过期 · 等待新样本'; }
+    else { dot.className='dot on'; $('liveText').textContent='实时连接 · 每秒刷新'; }
+
+    const s=$('sensor');
+    if(d.sensor_status==='ok'){ s.textContent='采集正常'; s.className='bad-ok'; }
+    else if(d.sensor_status==='error'){ s.textContent='采集异常 · 保留旧值'; s.className='bad-err'; }
+    else { s.textContent='等待数据'; s.className=''; }
+
+    const age=$('age');
+    if(d.age_seconds==null){ age.textContent='--'; age.className=''; }
+    else { age.textContent=Math.round(d.age_seconds)+' 秒前'; age.className=d.stale?'bad-warn':'bad-ok'; }
+
+    const banner=$('banner');
+    if(d.simulated){ banner.textContent='软件模拟模式：数据不是硬件测量结果，不能用于实板验收。'; banner.className='banner show'; }
+    else if(!d.connected){ banner.textContent='串口未连接：请检查 USB 线、COM 端口与上位机启动参数。'; banner.className='banner show'; }
+    else { banner.className='banner'; }
+
+    // 校时：HTTP 202 只表示排队；只有 sync.state==success 才显示成功
+    const sync=d.sync||{};
+    const btn=$('syncBtn');
+    btn.disabled = !d.connected || d.simulated || sync.state==='queued' || sync.state==='running';
+    if(sync.state==='queued'||sync.state==='running'){
+      setSyncNote('请求已排队，正在等待开发板确认…','wait');
+    } else if(sync.state==='success'){
+      setSyncNote('开发板已确认校时成功：'+(sync.confirmed_at||''),'');
+    } else if(sync.state==='failed'){
+      setSyncNote('校时失败：'+(sync.message||'未收到确认'),'err');
+    } else if(d.simulated){
+      setSyncNote('模拟模式不执行真实校时','wait');
+    } else {
+      setSyncNote('', '');
+    }
+  }
+
+  async function poll(){
+    try{
+      const r=await fetch('/api/data',{cache:'no-store'});
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      render(await r.json());
+    }catch(e){
+      const dot=$('dot'); dot.className='dot off';
+      $('liveText').textContent='上位机服务不可用';
+      setSyncNote('服务不可用，请确认上位机正在运行','err');
+    }
+  }
+
+  $('syncBtn').addEventListener('click', async ()=>{
+    setSyncNote('正在提交校时请求…','wait');
+    try{
+      const r=await fetch('/api/sync',{method:'POST'});
+      const j=await r.json();
+      if(r.status===202 && j.queued) setSyncNote('请求已排队（HTTP 202），等待开发板 TIME 确认…','wait');
+      else setSyncNote(j.message||'请求未被接受','err');
+    }catch(e){ setSyncNote('提交失败：'+e.message,'err'); }
+  });
+
+  poll();
+  setInterval(poll,1000);
+  window.addEventListener('resize',()=>poll());
+})();
+</script>
+</body>
+</html>
